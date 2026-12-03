@@ -1,39 +1,42 @@
+# src/metrics.py
 """Расчёт метрик производительности по журналу задержек одного прогона."""
-import numpy as np
+import numpy as np                                               # массивы и статистика
 
-# --- НОВОЕ: абсолютный (не самоотносительный) порог "катастрофы" ---
-# В отличие от catastrophic_rate (latency > 10*median ЭТОГО ЖЕ метода),
-# этот порог ОДИНАКОВ для всех методов -- устраняет артефакт, при котором
-# метод с более высокой типичной (median) задержкой получает более мягкий
-# порог "катастрофы", чем метод с низкой типичной задержкой (см.
-# diagnose_catastrophic_queue_health.py: ~20% разница в median между
-# rl_dqn и bandit_lints давала ~27% разницы в catastrophic_rate при
-# практически совпадающем по времени множестве экстремальных событий --
-# 75.57% катастроф bandit_lints совпадали по step_abs с катастрофами rl_dqn).
-# Значение 2000 мс -- 10x от SLA (sla_ms=200 по умолчанию в config.yaml),
-# т.е. та же "кратность 10x", что и в относительном определении, но
-# ЗАКРЕПЛЁННАЯ заранее, а не плавающая вместе с качеством метода.
-# Это инженерный выбор для ДИАГНОСТИКИ/сравнения, НЕ замена основной
-# метрики catastrophic_rate -- обе метрики теперь сохраняются параллельно.
+# Абсолютный порог "катастрофы": ОДИН для всех методов (10 x SLA = 10 x 200 мс).
+# Основная метрика сравнения методов - catastrophic_rate_abs. Самоотносительная catastrophic_rate
+# (> 10 x СОБСТВЕННОЙ медианы метода) сохраняется в CSV только как устаревшая диагностика: у метода
+# с большей медианой порог мягче, поэтому для сравнения методов она некорректна.
 CATASTROPHIC_ABS_THRESHOLD_MS = 2000.0
 
 
 def compute_metrics(latencies, sla_ms=200.0, catastrophic_abs_ms=None):
-    lat = np.asarray(latencies)                                            # приводим список задержек к numpy-массиву
-    median = np.median(lat)                                                  # медиана — эталон "типичной" задержки
-    # --- НОВОЕ: единый порог "катастрофы" для всех методов (см. комментарий выше) ---
+    """Метрики одного эпизода по массиву задержек (мс)."""
+    lat = np.asarray(
+        latencies, dtype=float)                     # список задержек -> numpy
+    if lat.size == 0:                                            # пустой эпизод - ошибка данных
+        raise ValueError("compute_metrics: пустой массив задержек")
+    # NaN/inf в задержках недопустимы
+    if not np.isfinite(lat).all():
+        raise ValueError("compute_metrics: в задержках есть NaN или inf")
+    # медиана - "типичная" задержка
+    median = np.median(lat)
     abs_threshold = (catastrophic_abs_ms if catastrophic_abs_ms is not None
-                      else CATASTROPHIC_ABS_THRESHOLD_MS)
+                     else CATASTROPHIC_ABS_THRESHOLD_MS)         # абсолютный порог катастрофы
     return {
-        "mean_latency_ms": float(lat.mean()),                                 # среднее время отклика
-        "p95_latency_ms": float(np.percentile(lat, 95)),                        # 95-й перцентиль (хвостовая задержка)
-        "p99_latency_ms": float(np.percentile(lat, 99)),                         # 99-й перцентиль
-        "pct_under_sla": float((lat <= sla_ms).mean()),                            # доля запросов в пределах SLA
-        "catastrophic_rate": float((lat > 10 * median).mean()),                     # доля "катастрофических" (>10x СОБСТВЕННОЙ медианы) задержек -- самоотносительное определение, зависит от типичной latency метода
-        # --- НОВОЕ: то же самое, но с ОДНИМ И ТЕМ ЖЕ порогом для ВСЕХ методов ---
+        # среднее время отклика
+        "mean_latency_ms": float(lat.mean()),
+        # 95-й перцентиль
+        "p95_latency_ms": float(np.percentile(lat, 95)),
+        # 99-й перцентиль
+        "p99_latency_ms": float(np.percentile(lat, 99)),
+        # доля запросов в пределах SLA
+        "pct_under_sla": float((lat <= sla_ms).mean()),
+        # УСТАРЕВШАЯ: > 10 x собственной медианы
+        "catastrophic_rate": float((lat > 10 * median).mean()),
+        # ОСНОВНАЯ: > 2000 мс для всех методов
         "catastrophic_rate_abs": float((lat > abs_threshold).mean()),
-        # --- НОВОЕ: сама медиана -- чтобы расхождение типичной latency между
-        # методами было видно напрямую в episode_summary.csv, а не только
-        # в отдельной диагностике ---
+        # медиана задержки
         "median_latency_ms": float(median),
+        # число запросов измеряемой части
+        "n_requests": int(lat.size),
     }

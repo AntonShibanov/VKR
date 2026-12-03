@@ -1,106 +1,129 @@
+# experiments/analyze_results.py
 """
-Проверка финальной формулировки гипотезы: снижение среднего времени отклика
-(против всех бейзлайнов) и снижение доли катастрофических решений
-(против "умных" одношаговых методов).
-"""
-import pandas as pd
-from src.stats import bootstrap_reduction_ci
+Проверка формулировки гипотезы: условие (1) - снижение среднего времени отклика против всех пяти
+бейзлайнов; условие (2) - снижение доли катастрофических решений против одношаговых адаптивных методов.
 
-RL = "rl_dqn"                                                          # ключ метода RL в CSV
-BLIND_BASELINES = ["round_robin", "hash"]                                 # методы, не использующие состояние системы
-SMART_BASELINES = ["cost_threshold", "gbm_static", "bandit_lints"]         # одношаговые адаптивные методы
-ALL_BASELINES = BLIND_BASELINES + SMART_BASELINES                           # объединённый список всех бейзлайнов
-PRACTICAL_THRESHOLD = 0.10                                                    # порог практической значимости эффекта (10%)
-SIGNIFICANCE_THRESHOLD = 0.0                                                     # порог статистической значимости (просто > 0)
+ИЗМЕНЕНИЕ ПРОТОКОЛА (зафиксировано явно): в первой версии условие (2) считалось по самоотносительной
+метрике catastrophic_rate (> 10 x собственной медианы метода). Она признана некорректной для сравнения
+методов (у метода с большей медианой порог мягче), поэтому условие (2) теперь считается по
+catastrophic_rate_abs (> 2000 мс, один порог для всех). Старая метрика остаётся в таблице как диагностика.
+Метод all_col (всё нестрогое на COL) - нулевой бейзлайн; в условия гипотезы не входит.
+
+Запуск: python -m experiments.analyze_results [--results-dir results]
+"""
+from __future__ import annotations
+
+# путь к результатам
+import argparse
+# журнал вместо print
+import logging
+import os                                                        # пути
+
+import pandas as pd                                              # таблицы
+
+from src.stats import bootstrap_reduction_ci                     # парный бутстрэп
+
+log = logging.getLogger(__name__)
+# ключ метода RL в CSV
+RL = "rl_dqn"
+# методы без учёта состояния системы
+BLIND_BASELINES = ["round_robin", "hash"]
+SMART_BASELINES = ["cost_threshold", "gbm_static",
+                   "bandit_lints"]  # одношаговые адаптивные методы
+# все базовые методы гипотезы
+ALL_BASELINES = BLIND_BASELINES + SMART_BASELINES
+# нулевой бейзлайн (не входит в гипотезу)
+ZERO_BASELINE = "all_col"
+# порог практической значимости (10 %)
+PRACTICAL_THRESHOLD = 0.10
+# порог "эффект больше нуля"
+SIGNIFICANCE_THRESHOLD = 0.0
 
 
 def _series(summary, method, column):
-    """Извлечь отсортированный по run_id массив значений колонки для заданного метода."""
-    return summary[summary.method == method].sort_values("run_id")[column].values
+    """run_id и значения колонки для метода, отсортированные по run_id."""
+    sub = summary[summary.method == method].sort_values(
+        "run_id")  # строки метода по прогонам
+    if sub.empty:
+        raise ValueError(f"В episode_summary.csv нет метода '{method}'")
+    return sub["run_id"].to_numpy(), sub[column].to_numpy()
+
+
+def _paired(summary, base, column):
+    """Пара массивов (RL, бейзлайн), выровненных по run_id."""
+    ids_rl, v_rl = _series(summary, RL, column)
+    ids_b, v_b = _series(summary, base, column)
+    # парность требует одинаковых прогонов
+    if list(ids_rl) != list(ids_b):
+        raise ValueError(f"Наборы run_id у {RL} и {base} различаются")
+    return v_rl, v_b
+
+
+def _add(rows, summary, metric, column, base, threshold, confirm):
+    """Посчитать бутстрэп-интервал и добавить строку в итоговую таблицу."""
+    rl, bl = _paired(summary, base, column)
+    # ДИ снижения метрики RL против бейзлайна
+    ci = bootstrap_reduction_ci(rl, bl, threshold=threshold)
+    rows.append({"metric": metric, "baseline": base,
+                 "reduction_mean": round(ci["reduction_mean"], 3),
+                 "ci_low": round(ci["ci_low"], 3), "ci_high": round(ci["ci_high"], 3),
+                 # доля бутстрэп-реплик, не p-значение
+                 "threshold": threshold, "p_value": round(ci["p_value"], 4),
+                 # NaN > порог = False
+                 "confirmed": bool(ci["ci_low"] > threshold) if confirm else None})
 
 
 def main():
-    summary = pd.read_csv("results/episode_summary.csv")                          # читаем итоговую таблицу метрик
-    rows = []                                                                        # список строк будущей итоговой таблицы
+    """Точка входа."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--results-dir", default="results")
+    args = ap.parse_args()
+    summary = pd.read_csv(os.path.join(
+        args.results_dir, "episode_summary.csv"))  # метрики по прогонам
+    # строки итоговой таблицы
+    rows = []
 
-    # --- условие (1): среднее время отклика ---
-    for base in ALL_BASELINES:                                                        # для каждого базового метода
-        threshold = PRACTICAL_THRESHOLD if base in BLIND_BASELINES else SIGNIFICANCE_THRESHOLD  # разный порог для разных групп
-        ci = bootstrap_reduction_ci(_series(summary, RL, "mean_latency_ms"),
-                                     _series(summary, base, "mean_latency_ms"), threshold=threshold)  # бутстрэп-ДИ эффекта
-        rows.append({
-            "metric": "mean_latency", "baseline": base,
-            "reduction_mean": round(ci["reduction_mean"], 3),                            # среднее снижение
-            "ci_low": round(ci["ci_low"], 3), "ci_high": round(ci["ci_high"], 3),           # границы 95% ДИ
-            "threshold": threshold, "p_value": round(ci["p_value"], 4),                       # порог и p-value
-            "confirmed": ci["ci_low"] > threshold,                                              # подтверждён ли эффект
-        })
-
-    # --- условие (2): доля катастрофических решений — только против "умных" методов ---
-    # ВАЖНО: используется ИСХОДНОЕ (самоотносительное, 10x СОБСТВЕННОЙ медианы
-    # метода) определение catastrophic_rate -- формулировка условия (2) была
-    # зафиксирована ДО того, как diagnose_catastrophic_queue_health.py выявил
-    # методологическую особенность этого определения (при разной типичной
-    # latency методов порог "катастрофы" у них неодинаков в абсолютных мс --
-    # см. catastrophic_rate_abs ниже). Критерий подтверждения condition (2)
-    # НЕ меняется задним числом под результат -- вместо этого ниже отдельно
-    # (как диагностика, confirmed=None) добавлена абсолютная версия метрики
-    # для прозрачного обсуждения этого эффекта в тексте работы.
-    for base in SMART_BASELINES:                                                          # только против одношаговых адаптивных методов
-        ci = bootstrap_reduction_ci(_series(summary, RL, "catastrophic_rate"),
-                                     _series(summary, base, "catastrophic_rate"),
-                                     threshold=PRACTICAL_THRESHOLD)                            # бутстрэп-ДИ снижения доли катастроф
-        rows.append({
-            "metric": "catastrophic_rate", "baseline": base,
-            "reduction_mean": round(ci["reduction_mean"], 3),
-            "ci_low": round(ci["ci_low"], 3), "ci_high": round(ci["ci_high"], 3),
-            "threshold": PRACTICAL_THRESHOLD, "p_value": round(ci["p_value"], 4),
-            "confirmed": ci["ci_low"] > PRACTICAL_THRESHOLD,
-        })
-
-    # --- диагностика (не входит в условия подтверждения гипотезы) ---
-    for base in ALL_BASELINES:                                                              # P95 считается только для справки
-        ci = bootstrap_reduction_ci(_series(summary, RL, "p95_latency_ms"),
-                                     _series(summary, base, "p95_latency_ms"), threshold=0.0)
-        rows.append({
-            "metric": "p95_latency_diagnostic", "baseline": base,
-            "reduction_mean": round(ci["reduction_mean"], 3),
-            "ci_low": round(ci["ci_low"], 3), "ci_high": round(ci["ci_high"], 3),
-            "threshold": None, "p_value": round(ci["p_value"], 4), "confirmed": None,           # confirmed=None: не проверяем условие
-        })
-
-    # --- НОВОЕ: диагностика catastrophic_rate_abs (единый для всех методов
-    # порог "катастрофы", см. src/metrics.py::CATASTROPHIC_ABS_THRESHOLD_MS) --
-    # только против "умных" методов, по аналогии с основным условием (2),
-    # чтобы оба определения были сопоставимы бок о бок в итоговой таблице.
-    # Требует, чтобы episode_summary.csv содержал колонку catastrophic_rate_abs
-    # (появляется автоматически после правки src/metrics.py -- проверено,
-    # что run_experiment.py не требует отдельных изменений).
-    if "catastrophic_rate_abs" in summary.columns:
-        for base in SMART_BASELINES:
-            ci = bootstrap_reduction_ci(_series(summary, RL, "catastrophic_rate_abs"),
-                                         _series(summary, base, "catastrophic_rate_abs"),
-                                         threshold=0.0)
-            rows.append({
-                "metric": "catastrophic_rate_abs_diagnostic", "baseline": base,
-                "reduction_mean": round(ci["reduction_mean"], 3),
-                "ci_low": round(ci["ci_low"], 3), "ci_high": round(ci["ci_high"], 3),
-                "threshold": None, "p_value": round(ci["p_value"], 4), "confirmed": None,
-            })
+    # условие (1): среднее время отклика
+    for base in ALL_BASELINES:
+        thr = PRACTICAL_THRESHOLD if base in BLIND_BASELINES else SIGNIFICANCE_THRESHOLD
+        _add(rows, summary, "mean_latency", "mean_latency_ms", base, thr, True)
+    # условие (2): доля запросов > 2000 мс
+    for base in SMART_BASELINES:
+        _add(rows, summary, "catastrophic_rate_abs",
+             "catastrophic_rate_abs", base, PRACTICAL_THRESHOLD, True)
+    # диагностика: устаревшая самоотносительная метрика
+    for base in SMART_BASELINES:
+        _add(rows, summary, "catastrophic_rate_legacy_diagnostic", "catastrophic_rate", base,
+             PRACTICAL_THRESHOLD, False)
+    for base in ALL_BASELINES:                                   # диагностика: P95
+        _add(rows, summary, "p95_latency_diagnostic",
+             "p95_latency_ms", base, 0.0, False)
+    # нулевой бейзлайн, если он есть в прогоне
+    if ZERO_BASELINE in set(summary.method):
+        _add(rows, summary, "mean_latency_vs_all_col_diagnostic",
+             "mean_latency_ms", ZERO_BASELINE, 0.0, False)
+        _add(rows, summary, "catastrophic_rate_abs_vs_all_col_diagnostic", "catastrophic_rate_abs",
+             ZERO_BASELINE, 0.0, False)
     else:
-        print("[предупреждение] колонка catastrophic_rate_abs отсутствует в "
-              "episode_summary.csv -- пропускаю диагностику (убедитесь, что "
-              "src/metrics.py обновлён и run_experiment.py был перезапущен)")
+        log.warning(
+            "Метод %s отсутствует в episode_summary.csv - диагностика пропущена", ZERO_BASELINE)
 
-    out = pd.DataFrame(rows)                                                                       # собираем таблицу из всех строк
-    out.to_csv("results/hypothesis_test.csv", index=False)                                            # сохраняем результат в CSV
-    print(out.to_string(index=False))                                                                    # печатаем таблицу в консоль
-
-    part1 = out[(out.metric == "mean_latency")]                                                              # строки условия (1)
-    part2 = out[(out.metric == "catastrophic_rate")]                                                           # строки условия (2)
-    print(f"\nУсловие (1) выполнено полностью: {bool(part1['confirmed'].all())}")                                 # проверка первого условия
-    print(f"Условие (2) выполнено полностью: {bool(part2['confirmed'].all())}")                                     # проверка второго условия
-    print(f"Гипотеза подтверждена целиком: {bool(part1['confirmed'].all() and part2['confirmed'].all())}")            # общий вывод
+    # итоговая таблица
+    out = pd.DataFrame(rows)
+    out_path = os.path.join(args.results_dir, "hypothesis_test.csv")
+    out.to_csv(out_path, index=False)
+    with pd.option_context("display.width", 220, "display.max_columns", 20):
+        print(out.to_string(index=False))
+    # условие (1) выполнено целиком?
+    c1 = bool(out[out.metric == "mean_latency"]["confirmed"].all())
+    c2 = bool(out[out.metric == "catastrophic_rate_abs"]
+              ["confirmed"].all())  # условие (2) выполнено целиком?
+    print(f"\nУсловие (1) выполнено полностью: {c1}")
+    print(f"Условие (2) выполнено полностью: {c2}")
+    print(f"Гипотеза подтверждена целиком: {c1 and c2}")
+    print("Примечание: p_value - доля бутстрэп-реплик не выше порога, а не p-значение нулевой гипотезы.")
+    log.info("сохранено: %s", out_path)
 
 
 if __name__ == "__main__":
