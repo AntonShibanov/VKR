@@ -29,10 +29,10 @@ RL = "rl_dqn"
 # методы без учёта состояния системы
 BLIND_BASELINES = ["round_robin", "hash"]
 SMART_BASELINES = ["cost_threshold", "gbm_static",
-                   "bandit_lints"]  # одношаговые адаптивные методы
+                   "bandit_lints"]  # методы, выбирающие движок по стоимости или состоянию
 # все базовые методы гипотезы
 ALL_BASELINES = BLIND_BASELINES + SMART_BASELINES
-# нулевой бейзлайн (не входит в гипотезу)
+# контрольная стратегия all_col (не входит в гипотезу)
 ZERO_BASELINE = "all_col"
 # порог практической значимости (10 %)
 PRACTICAL_THRESHOLD = 0.10
@@ -99,7 +99,7 @@ def main():
     for base in ALL_BASELINES:                                   # диагностика: P95
         _add(rows, summary, "p95_latency_diagnostic",
              "p95_latency_ms", base, 0.0, False)
-    # нулевой бейзлайн, если он есть в прогоне
+    # контрольная стратегия all_col, если он есть в прогоне
     if ZERO_BASELINE in set(summary.method):
         _add(rows, summary, "mean_latency_vs_all_col_diagnostic",
              "mean_latency_ms", ZERO_BASELINE, 0.0, False)

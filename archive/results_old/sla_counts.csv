@@ -1,0 +1,8 @@
+method,k_under_sla,n_total
+round_robin,4182658,4500000
+hash,4179365,4500000
+cost_threshold,4228275,4500000
+all_col,3715040,4500000
+gbm_static,4217382,4500000
+bandit_lints,4262441,4500000
+rl_dqn,4266230,4500000

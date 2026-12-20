@@ -2,9 +2,9 @@
 """
 RL-агент (DQN) для маршрутизации запросов: Q-сеть, приоритизированный
 replay-буфер на sum-tree, эпсилон-разведка с расписанием, safety-откат,
-Double DQN, target-сеть, защитный щит для хвоста стоимости аналитики.
+Double DQN, target-сеть, защитное правило для хвоста стоимости аналитики.
 """
-import math                                                      # exp для порога щита
+import math                                                      # exp для порога защитного правила
 # скользящее окно задержек
 from collections import deque
 
@@ -15,7 +15,7 @@ import torch
 # слои нейросети
 import torch.nn as nn
 
-# код колоночного движка (действие щита по умолчанию)
+# код колоночного движка (действие защитного правила по умолчанию)
 from src.environment import COL
 
 
@@ -226,12 +226,12 @@ class DQNRouter:
                  tail_shield_action=COL,
                  cost_distributions=None,
                  tail_shield_sigma_mult=2.5):
-        # Защитный щит (tail shield): для запросов из tail_shield_qtypes со стоимостью выше порога решение
+        # защитное правило (tail shield): для запросов из tail_shield_qtypes со стоимостью выше порога решение
         # принудительно принимается правилом (по умолчанию - уход на COL), а не Q-сетью и не eps-разведкой.
         # Сеть при этом ВСЁ РАВНО обучается на таких переходах (observe/_train_step выполняются как обычно).
         # Порог = exp(mu + k * sigma) по параметрам workload.cost_distributions (k = tail_shield_sigma_mult),
         # либо задаётся явно словарём tail_shield_cost_threshold = {qtype: порог}.
-        # Множитель k = 2.5 выбран по наблюдениям на сидах 1000 и 1004 (входят в оценочный набор).
+        # Множитель 2,5 выбран по предварительным прогонам с seed 1000 и 1004, не входящим в оценочный набор 2000–2029
         # откат к эвристике невозможен без самой эвристики
         if safety_enabled and fallback is None:
             raise ValueError(
@@ -276,23 +276,23 @@ class DQNRouter:
         self.last_eps = eps_start
 
         self.tail_shield_enabled = bool(
-            tail_shield_enabled)     # глобальный флаг щита
+            tail_shield_enabled)     # глобальный флаг защитного правила
         # типы запросов под защитой
         self.tail_shield_qtypes = set(tail_shield_qtypes)
-        # действие, которое принудительно выбирает щит
+        # действие, которое принудительно выбирает защитное правило
         self.tail_shield_action = tail_shield_action
-        self.tail_shield_cost_threshold = (                      # пороги щита по типам запросов
+        self.tail_shield_cost_threshold = (                      # пороги защитного правилао по типам запросов
             self._build_shield_thresholds(tail_shield_cost_threshold, cost_distributions,
                                           tail_shield_sigma_mult, tail_shield_qtypes)
             if self.tail_shield_enabled else {})
-        # решение последнего шага принято щитом?
+        # решение последнего шага принято защитным правилом?
         self._last_shielded = False
         # вектор состояния последнего решения (для observe)
         self._last_x = None
 
     @staticmethod
     def _build_shield_thresholds(explicit, cost_distributions, sigma_mult, qtypes):
-        """Пороги щита: явные, либо exp(mu + k*sigma) по cost_distributions. Иначе - ошибка."""
+        """Пороги защитного правила: явные, либо exp(mu + k*sigma) по cost_distributions. Иначе - ошибка."""
         if explicit is not None:                                 # пороги заданы явно
             return dict(explicit)
         if cost_distributions is None:                           # не из чего считать - не угадываем молча
@@ -335,12 +335,12 @@ class DQNRouter:
         return base
 
     def _tail_shield_action(self, query, valid_actions):
-        """Принудительное действие щита для этого запроса либо None, если щит не применяется.
+        """Принудительное действие защитного правила для этого запроса либо None, если защитное правило не применяется.
 
-        Условия: щит включён; тип запроса защищён; cost строго выше порога; действие щита допустимо сейчас.
+        Условия: защитное правило включёно; тип запроса защищён; cost строго выше порога; действие защитного правила допустимо сейчас.
         """
         if not self.tail_shield_enabled or query.qtype not in self.tail_shield_qtypes:
-            # щит к этому запросу не применяется
+            # защитное правило к этому запросу не применяется
             return None
         limit = self.tail_shield_cost_threshold.get(
             query.qtype)  # порог для этого типа
@@ -348,7 +348,7 @@ class DQNRouter:
             return None
         if self.tail_shield_action not in valid_actions:         # нужный движок сейчас недоступен
             return None
-        # щит перехватывает решение
+        # защитное правило перехватывает решение
         return self.tail_shield_action
 
     def route(self, query, env, valid_actions):
@@ -357,10 +357,10 @@ class DQNRouter:
             query)                   # запоминаем состояние для observe()
         self.last_eps = self._current_eps()                      # эпсилон для графиков
         shielded_action = self._tail_shield_action(
-            query, valid_actions)  # щит проверяется ПЕРВЫМ
+            query, valid_actions)  # защитное правило проверяется ПЕРВЫМ
         if shielded_action is not None:
             self.last_eps = 0.0                                  # это не разведка
-            self._last_shielded = True                           # решение принято щитом
+            self._last_shielded = True                           # решение принято защитным правилом
             return shielded_action
         self._last_shielded = False                              # обычный путь решения
         if self.safety_enabled and self._cooldown > 0:           # активен режим "откат к эвристике"
@@ -384,7 +384,7 @@ class DQNRouter:
             self._cooldown = 20
         # состояние для СЛЕДУЮЩЕГО запроса
         next_x = next_env.state_vector(next_query)
-        # переход сохраняется всегда, в том числе после щита
+        # переход сохраняется всегда, в том числе после защитного правила
         self.buffer.add(self._last_x, action, reward, next_x)
         self._online_steps += 1                                  # счётчик онлайн-шагов
         if len(self.buffer) >= self.batch_size and self._online_steps % self.train_interval == 0:

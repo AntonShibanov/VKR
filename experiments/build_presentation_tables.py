@@ -4,7 +4,7 @@
 import os
 import numpy as np
 import pandas as pd
-from src.stats import bootstrap_reduction_ci          # уже используется в вашем hypothesis_test-скрипте
+from src.stats import bootstrap_reduction_ci
 
 RL = "rl_dqn"
 BLIND_BASELINES = ["round_robin", "hash"]
@@ -16,8 +16,8 @@ LABELS_RU = {
     "gbm_static": "GBM (статическая модель)", "bandit_lints": "Бандит (LinTS)", "rl_dqn": "RL-агент",
 }
 
-OUTLIER_RUN_MULTIPLIER = 2.0        # "аномальный прогон" -- см. Табл. В
-CATASTROPHIC_COL = "catastrophic_rate_abs"     # фиксированный порог 2000 мс -- см. Табл. Б
+OUTLIER_RUN_MULTIPLIER = 2.0
+CATASTROPHIC_COL = "catastrophic_rate_abs"     # фиксированный порог 2000 мс
 OUT_DIR = "results/tables"
 
 
@@ -56,7 +56,7 @@ def build_table_a(df):
 
 def build_table_b(df):
     """Таблица Б: доля катастрофических ЗАПРОСОВ (абс. порог 2000 мс) --
-    RL vs каждый из трёх одношаговых адаптивных методов, плюс собственные
+    RL vs каждый из методов, выбирающих движок по стоимости или состоянию, плюс собственные
     абсолютные значения у каждого метода (включая RL)."""
     rows = []
     for base in SMART_BASELINES:
@@ -76,9 +76,7 @@ def build_table_b(df):
 
 def build_table_v(df, methods=None):
     """Таблица В: устойчивость по прогонам -- CV среднего времени
-    отклика и число АНОМАЛЬНЫХ прогонов (не "катастрофических" -- см. разбор
-    терминологии; порог здесь определяется ОТНОСИТЕЛЬНО собственной медианы
-    метода, а не абсолютным значением 2000 мс, как в Таблице Б)."""
+    отклика и число АНОМАЛЬНЫХ прогонов"""
     methods = methods or [RL, "cost_threshold", "gbm_static", "bandit_lints"]
     rows = []
     for m in methods:

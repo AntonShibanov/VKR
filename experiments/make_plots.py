@@ -130,7 +130,7 @@ def _degradation_windows(cfg):
 
 def _decorate_time_axis(ax, cfg, rdir, title, ylabel):
     """Оформление графиков по времени: фазы, окна деградации, легенды, сетка."""
-    phases = np.load(os.path.join(rdir, "trace_phases.npy"), allow_pickle=True)  # трасса фаз (прогон #0)
+    phases = np.load(os.path.join(rdir, "trace_phases.npy"), allow_pickle=True)  # трасса фаз (первое повторение (seed 2000))
     codes, colors, descriptions = _build_phase_style(cfg)         # стили фаз
     _annotate_phase_zones(ax, phases, codes, colors)              # фон по фазам
     for s, e, label in _degradation_windows(cfg):                 # красные окна деградации
@@ -289,7 +289,7 @@ def plot_rolling(cfg, rdir, prefix, methods, path, title, ylabel, window=500):
         ax.plot(series.index, series, label=label, linewidth=2, color=COLORS[label], zorder=2)  # кривая
         drawn += 1
     if drawn:                                                    # если есть что показывать
-        _decorate_time_axis(ax, cfg, rdir, f"{title} (окно {window} запросов, прогон #0)", ylabel)
+        _decorate_time_axis(ax, cfg, rdir, f"{title} (окно {window} запросов, первое повторение (seed 2000))", ylabel)
         plt.tight_layout()
         plt.savefig(path, dpi=DPI, bbox_inches="tight")
     plt.close()
@@ -303,14 +303,14 @@ def plot_epsilon(cfg, rdir, path):
         return
     fig, ax = plt.subplots(figsize=(14, 6))                       # фигура
     ax.plot(np.load(f), color=COLORS[METHOD_LABELS["rl_dqn"]], linewidth=1.5, label="epsilon (RL DQN)", zorder=2)
-    _decorate_time_axis(ax, cfg, rdir, "Динамика интенсивности разведки (epsilon) RL-агента, прогон #0", "epsilon")
+    _decorate_time_axis(ax, cfg, rdir, "Динамика интенсивности разведки (epsilon) RL-агента, первое повторение (seed 2000)", "epsilon")
     plt.tight_layout()
     plt.savefig(path, dpi=DPI, bbox_inches="tight")
     plt.close()
 
 
 def plot_latency_distribution(rdir, methods, path, bins=80):
-    """Эмпирическое распределение задержки (прогон #0) против нормальной аппроксимации; линии P50/P95/P99."""
+    """Эмпирическое распределение задержки (первое повторение (seed 2000)) против нормальной аппроксимации; линии P50/P95/P99."""
     keys = [m for m in _plottable(methods)
             if os.path.exists(os.path.join(rdir, f"trace_latency_{m}.npy"))]  # только методы с трассой
     if not keys:
@@ -339,7 +339,7 @@ def plot_latency_distribution(rdir, methods, path, bins=80):
         ax.legend(fontsize=7, loc="upper right")                 # легенда панели
     for ax in flat[len(keys):]:                                  # пустые ячейки сетки скрываем
         ax.axis("off")
-    fig.suptitle("Распределение задержки (прогон #0) и нормальная аппроксимация", fontsize=12)
+    fig.suptitle("Распределение задержки (первое повторение (seed 2000)) и нормальная аппроксимация", fontsize=12)
     plt.tight_layout(rect=(0, 0, 1, 0.96))
     plt.savefig(path, dpi=DPI, bbox_inches="tight")
     plt.close()

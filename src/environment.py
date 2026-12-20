@@ -54,7 +54,7 @@ class HybridDBEnv:
     # Значения по умолчанию можно переопределить из config.yaml (nodes.service_base, ключи вида analytic_row).
     SERVICE_BASE = {
         ("insert", ROW): 2.0, ("insert", COL): 6.0,               # вставка быстрее на ROW
-        ("analytic", ROW): 40.0, ("analytic", COL): 4.0,          # аналитика сильно быстрее на COL
+        ("analytic", ROW): 40.0, ("analytic", COL): 4.0,          # из конфига (analytic_row = 22,4)
         ("transactional", ROW): 3.0, ("transactional", COL): 25.0,  # транзакция быстрее на ROW
     }
     # Референс стоимости для нормировки cost_scaling_exponent: exp(mu) каждого типа.
@@ -82,7 +82,7 @@ class HybridDBEnv:
     # Это ДИЗАЙН-РЕШЕНИЕ, а не измеренная величина: от него зависит, насколько почти полная очередь
     # опаснее наполовину заполненной (а значит, и ценность признаков очередей в state_vector).
     # Чувствительность результатов к этому значению не проверялась.
-    QUEUE_RHO_CAP = 0.95
+    QUEUE_RHO_CAP = 0.95                           # степень заполнения очереди; эвристика, по форме аналогичная ожиданию в M/M/1
     QUEUE_RHO_REFERENCE = 10.0                     # условная ёмкость очереди, если max_queue не ограничена
     # Веса reward по умолчанию (используются, только если веса не переданы из конфига).
     DEFAULT_REWARD_WEIGHTS = dict(
@@ -174,7 +174,7 @@ class HybridDBEnv:
 
         Принимает ключи-строки вида 'analytic_row' / 'insert_col' (формат config.yaml)
         и готовые ключи-кортежи (тип, движок). Неизвестный тип/движок или неположительное
-        время - ошибка (раньше неверный ключ молча игнорировался и действовали умолчания).
+        время - ошибка.
         """
         parsed = {}                                                  # результат разбора
         for key, value in (raw or {}).items():                       # перебираем переданные значения
@@ -324,9 +324,9 @@ class HybridDBEnv:
 
     @staticmethod
     def _cluster_features(nodes):
-        """Мин. очередь, доля живых узлов и средний health_factor кластера."""
+        """Мин. очередь, доля работоспособных узлов и средний health_factor кластера."""
         healthy = [n for n in nodes if not n.is_down]                # живые узлы кластера
-        healthy_frac = len(healthy) / len(nodes)                     # доля живых узлов
+        healthy_frac = len(healthy) / len(nodes)                     # доля работоспособных узлов
         min_queue = min((n.queue for n in healthy), default=50.0)    # минимальная очередь; 50 = "все мертвы"
         avg_health = float(np.mean([n.health_factor for n in healthy])) if healthy else 1.0  # средняя деградация
         return min_queue, healthy_frac, avg_health                   # три агрегированных признака
@@ -340,7 +340,7 @@ class HybridDBEnv:
             qcode,                                  # тип запроса (0/1/2)
             np.log1p(query.cost),                   # логарифм стоимости запроса
             float(query.strict_consistency),        # требуется ли строгая согласованность
-            row_q, row_health,                      # мин. очередь и доля живых узлов ROW
+            row_q, row_health,                      # мин. очередь и доля работоспособных узлов ROW
             col_q, col_health,                      # то же для COL
             self.col_cache_warmth,                  # прогретость кэша COL
             self.col_repl_lag,                      # лаг репликации
@@ -458,7 +458,7 @@ class HybridDBEnv:
         sla_violation = float(latency > adaptive_threshold)          # превышен ли адаптивный порог
         w = self.reward_weights                                      # короткая ссылка на веса
         reward = (-(latency / adaptive_threshold) - w["imbalance"] * imbalance  # нормированная задержка и дисбаланс
-                  - w["congestion"] * congestion_penalty - w["sla_violation"] * sla_violation  # перегрузка и SLA
+                  - w["congestion"] * congestion_penalty - w["sla_violation"] * sla_violation  #  превышение адаптивного порога
                   - w["failover"] * (1.0 if failover_penalty else 0.0))  # штраф за failover
         info = dict(node_id=node.node_id, network_ms=float(network_ms),  # диагностическая информация шага
                     processing_ms=float(processing_ms),

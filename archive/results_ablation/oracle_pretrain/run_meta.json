@@ -1,0 +1,230 @@
+{
+  "argv": [
+    "C:\\my\\mipt\\!PROJECT\\iot_query_routing_v2.0\\experiments\\run_rl_ablations.py",
+    "--n-runs",
+    "30",
+    "--seed0",
+    "2000"
+  ],
+  "python": "3.12.10",
+  "libraries": {
+    "numpy": "2.3.2",
+    "pandas": "2.3.1",
+    "scipy": "1.16.1",
+    "scikit-learn": "1.7.1",
+    "torch": "2.8.0",
+    "PyYAML": "6.0.3"
+  },
+  "ablation": "oracle_pretrain",
+  "patch": {
+    "dqn.pretrain_enabled": 1
+  },
+  "oracle_pretrain": true,
+  "seed0": 2000,
+  "n_runs": 30,
+  "methods": [
+    "rl_dqn"
+  ],
+  "config": {
+    "workload": {
+      "n_queries": 200000,
+      "warmup_queries": 50000,
+      "drift_enabled": 1,
+      "phases": [
+        {
+          "name": "steady",
+          "length": 10000,
+          "mix": [
+            0.7,
+            0.2,
+            0.1
+          ],
+          "cost_scale": 1.0,
+          "intensity": 1.0,
+          "label_ru": "Стабильный режим"
+        },
+        {
+          "name": "insert_burst",
+          "length": 15000,
+          "mix": [
+            0.92,
+            0.05,
+            0.03
+          ],
+          "cost_scale": 1.0,
+          "intensity": 3,
+          "label_ru": "Всплеск вставок"
+        },
+        {
+          "name": "analytic_saturation",
+          "length": 10000,
+          "mix": [
+            0.4,
+            0.55,
+            0.05
+          ],
+          "cost_scale": 1.0,
+          "intensity": 1.0,
+          "label_ru": "Насыщение аналитикой"
+        },
+        {
+          "name": "scale_shift",
+          "length": 15000,
+          "mix": [
+            0.55,
+            0.3,
+            0.15
+          ],
+          "cost_scale": 3.0,
+          "intensity": 1.0,
+          "label_ru": "Рост масштаба данных"
+        }
+      ],
+      "cost_distributions": {
+        "insert": {
+          "mu": 1.0,
+          "sigma": 0.794
+        },
+        "analytic": {
+          "mu": 3.5,
+          "sigma": 2.1
+        },
+        "transactional": {
+          "mu": 1.5,
+          "sigma": 0.4
+        }
+      }
+    },
+    "offline": {
+      "n_offline_queries": 1000
+    },
+    "nodes": {
+      "n_row_nodes": 6,
+      "n_col_nodes": 4,
+      "row_service_rate": 0.3,
+      "col_service_rate": 0.25,
+      "row_rtt_ms": 0.3,
+      "col_rtt_ms": 2.0,
+      "service_base": {
+        "analytic_row": 22.4,
+        "analytic_col": 4.0,
+        "insert_row": 2.0,
+        "insert_col": 6.0,
+        "transactional_row": 3.0,
+        "transactional_col": 25.0
+      },
+      "col_fixed_overhead_ms": 10.0,
+      "load_multiplier": 1.5,
+      "load_scales_with_cost": 1,
+      "cost_load_reference": {
+        "insert": 2.718281828459045,
+        "analytic": 16.0,
+        "transactional": 4.481689070338065
+      },
+      "cost_scaling_exponent": 0.953,
+      "network_cost_scaling_exponent": 0.0,
+      "admission_control_enabled": 1,
+      "max_queue_row": 10.0,
+      "max_queue_col": 10.0,
+      "reject_timeout_ms": 600.0,
+      "admission_reroute_penalty_ms": 8.0,
+      "queue_nonlinear_enabled": 1,
+      "queue_rho_cap": 0.95,
+      "queue_rho_reference": 10.0,
+      "stochastic_degradation_enabled": 1,
+      "stochastic_degradation_prob": 0.0008,
+      "stochastic_degradation_duration_range": [
+        50,
+        300
+      ],
+      "stochastic_degradation_health_range": [
+        2.0,
+        6.0
+      ]
+    },
+    "degradation": {
+      "enabled": true,
+      "engine": "col",
+      "node_idx": 0,
+      "start_query": 100000,
+      "end_query": 140000,
+      "health_factor": 5.0,
+      "is_down": false,
+      "ramp_queries": 20000,
+      "extra": [
+        {
+          "engine": "row",
+          "node_idx": 1,
+          "start_query": 135000,
+          "end_query": 150000,
+          "health_factor": 4.0,
+          "is_down": false,
+          "ramp_queries": 7500
+        }
+      ]
+    },
+    "baselines": {
+      "cost_threshold": 10.0
+    },
+    "dqn": {
+      "gamma": 0.9,
+      "lr": 0.001,
+      "eps_base": 0.03,
+      "eps_start": 0.6,
+      "eps_decay_steps": 50000,
+      "eps_drift": 0.15,
+      "target_sync_every": 100,
+      "pretrain_enabled": 1,
+      "pretrain_grad_steps": 20,
+      "buffer_size": 20000,
+      "batch_size": 256,
+      "hidden_size": 64,
+      "n_hidden_layers": 2,
+      "safety_enabled": 0,
+      "drift_exploration_enabled": 1,
+      "grad_steps_per_update": 10,
+      "train_interval": 5,
+      "per_alpha": 0.6,
+      "per_beta_start": 0.4,
+      "per_beta_frames": 20000,
+      "per_eps": 0.001,
+      "tail_shield_enabled": 1,
+      "tail_shield_sigma_mult": 2.5
+    },
+    "bandit": {
+      "alpha": 1.0
+    },
+    "sla_ms": 200,
+    "n_runs": 30,
+    "seed0": 2000,
+    "reward": {
+      "imbalance_weight": 1.0,
+      "congestion_weight": 0.6,
+      "sla_violation_weight": 0.5,
+      "failover_weight": 1.0
+    },
+    "plots": {
+      "subsets": {
+        "all": [
+          "round_robin",
+          "hash",
+          "cost_threshold",
+          "gbm_static",
+          "bandit_lints",
+          "rl_dqn"
+        ],
+        "stable_only": [
+          "round_robin",
+          "hash",
+          "rl_dqn"
+        ],
+        "heuristics_vs_rl": [
+          "cost_threshold",
+          "gbm_static",
+          "bandit_lints",
+          "rl_dqn"
+        ]
+      }
+    }
+  }
+}
